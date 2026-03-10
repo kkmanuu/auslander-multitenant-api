@@ -17,7 +17,7 @@ import { AuthModule } from './auth/auth.module';
         host: config.get<string>('DB_HOST') || 'localhost',
         port: parseInt(config.get<string>('DB_PORT') || '5432', 10),
         username: config.get<string>('DB_USER') || 'postgres',
-        password: config.get<string>('DB_PASSWORD') || 'postgres123',
+        password: config.get<string>('DB_PASSWORD'),
         database: config.get<string>('DB_NAME') || 'auslander_db',
         entities: [__dirname + '/**/*.entity{.ts,.js}'],
         synchronize: true,

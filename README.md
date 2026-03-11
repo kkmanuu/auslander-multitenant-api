@@ -1,52 +1,62 @@
 # Auslander API — Multi-Tenant SaaS Backend
 
-A REST API built with **Node.js**, **TypeScript**, and **NestJS** that supports multiple organizations (tenants) managing their own projects with strict data isolation.
+A REST API built with **Node.js**, **TypeScript**, and **NestJS** that allows multiple organizations (tenants) to manage their own projects with strict data isolation between tenants.
 
 ---
 
 ## Tech Stack
 
-- **Runtime**: Node.js
+- **Runtime**: Node.js v18+
 - **Language**: TypeScript
 - **Framework**: NestJS
 - **Database**: PostgreSQL
 - **ORM**: TypeORM
-- **Auth**: JWT (JSON Web Tokens) + bcrypt
+- **Authentication**: JWT (JSON Web Tokens) + bcrypt
 
 ---
 
 ## Project Structure
 
 ```
-src/
-├── auth/
-│   ├── dto/
-│   │   ├── login.dto.ts          # Validates login request body
-│   │   └── register.dto.ts       # Validates register request body
-│   ├── guards/
-│   │   └── jwt-auth.guard.ts     # Protects routes with JWT
-│   ├── strategies/
-│   │   └── jwt.strategy.ts       # Extracts & validates JWT payload
-│   ├── auth.controller.ts        # POST /auth/register, POST /auth/login
-│   ├── auth.module.ts
-│   ├── auth.service.ts           # Register & login business logic
-│   └── user.entity.ts            # Users table (id, email, password, tenant_id)
-├── tenants/
-│   ├── dto/
-│   │   └── create-tenant.dto.ts
-│   ├── tenant.entity.ts          # Tenants table (id, name, created_at)
-│   ├── tenants.controller.ts     # POST /tenants, GET /tenants/:id
-│   ├── tenants.module.ts
-│   └── tenants.service.ts
-├── projects/
-│   ├── dto/
-│   │   └── create-project.dto.ts
-│   ├── project.entity.ts         # Projects table (id, name, tenant_id, created_at)
-│   ├── projects.controller.ts    # POST /projects, GET /projects
-│   ├── projects.module.ts
-│   └── projects.service.ts
-├── app.module.ts                 # Root module — wires everything together
-└── main.ts                       # Entry point — starts the HTTP server
+auslander-api/
+├── src/
+│   ├── auth/
+│   │   ├── dto/
+│   │   │   ├── login.dto.ts          # Validates login request body
+│   │   │   └── register.dto.ts       # Validates register request body
+│   │   ├── guards/
+│   │   │   └── jwt-auth.guard.ts     # Protects routes requiring authentication
+│   │   ├── strategies/
+│   │   │   └── jwt.strategy.ts       # Extracts and validates JWT payload
+│   │   ├── auth.controller.ts        # POST /auth/register, POST /auth/login
+│   │   ├── auth.module.ts
+│   │   ├── auth.service.ts           # Register and login business logic
+│   │   └── user.entity.ts            # Users table (id, email, password, tenant_id)
+│   ├── tenants/
+│   │   ├── dto/
+│   │   │   └── create-tenant.dto.ts
+│   │   ├── tenant.entity.ts          # Tenants table (id, name, created_at)
+│   │   ├── tenants.controller.ts     # POST /tenants, GET /tenants/:id
+│   │   ├── tenants.module.ts
+│   │   └── tenants.service.ts
+│   ├── projects/
+│   │   ├── dto/
+│   │   │   └── create-project.dto.ts
+│   │   ├── project.entity.ts         # Projects table (id, name, tenant_id, created_at)
+│   │   ├── projects.controller.ts    # POST /projects, GET /projects
+│   │   ├── projects.module.ts
+│   │   └── projects.service.ts
+│   ├── app.module.ts                 # Root module — connects all modules and database
+│   └── main.ts                       # Entry point — bootstraps the HTTP server
+├── .env.example                      # Environment variable template (safe to commit)
+├── .eslintrc.js                      # Linting rules
+├── .gitignore
+├── .prettierrc                       # Code formatting rules
+├── nest-cli.json                     # NestJS CLI configuration
+├── package.json
+├── tsconfig.json                     # TypeScript configuration
+├── tsconfig.build.json               # TypeScript configuration for production build
+└── README.md
 ```
 
 ---
@@ -57,53 +67,62 @@ src/
 
 ```
 tenants
-  id          UUID  PRIMARY KEY
-  name        TEXT  UNIQUE NOT NULL
-  created_at  TIMESTAMP
+  id          UUID       PRIMARY KEY
+  name        VARCHAR    UNIQUE NOT NULL
+  created_at  TIMESTAMP  NOT NULL
 
 users
-  id          UUID  PRIMARY KEY
-  email       TEXT  UNIQUE NOT NULL
-  password    TEXT  NOT NULL          -- bcrypt hash
-  tenant_id   UUID  REFERENCES tenants(id)
+  id          UUID       PRIMARY KEY
+  email       VARCHAR    UNIQUE NOT NULL
+  password    VARCHAR    NOT NULL          -- stored as bcrypt hash
+  tenant_id   UUID       REFERENCES tenants(id)
 
 projects
-  id          UUID  PRIMARY KEY
-  name        TEXT  NOT NULL
-  tenant_id   UUID  REFERENCES tenants(id)
-  created_at  TIMESTAMP
+  id          UUID       PRIMARY KEY
+  name        VARCHAR    NOT NULL
+  tenant_id   UUID       REFERENCES tenants(id) ON DELETE CASCADE
+  created_at  TIMESTAMP  NOT NULL
 ```
 
 ### Relationships
 
-- One **Tenant** has many **Users** (one-to-many)
-- One **Tenant** has many **Projects** (one-to-many)
+- One **Tenant** has many **Users** — one-to-many
+- One **Tenant** has many **Projects** — one-to-many
 - `tenant_id` on both `users` and `projects` is a **foreign key** pointing to `tenants.id`
 
-TypeORM creates all tables and foreign key constraints automatically via `synchronize: true` (development mode).
+> Tables and foreign key constraints are created automatically by TypeORM on first run via `synchronize: true`.
 
 ---
 
 ## How Tenant Isolation Works
 
-1. When a user **registers**, they supply a `tenantId` — linking them to an organization.
-2. When a user **logs in**, their `tenantId` is embedded inside the signed JWT token.
-3. On every protected request, the JWT is verified and `tenantId` is extracted from the token payload.
-4. The `tenantId` from the token (not the request body) is used to query/create data — so users **cannot access or create data outside their own tenant**.
+1. When a user **registers**, they provide a `tenantId` — linking their account to a specific organization.
+2. When a user **logs in**, their `tenantId` is cryptographically signed inside the JWT token.
+3. On every protected request, the JWT is verified and `tenantId` is extracted from the token payload — never from the request body.
+4. All database queries are automatically scoped to that `tenantId`, making it impossible for a user to access or modify another tenant's data.
 
 ---
 
 ## Prerequisites
 
-- Node.js v18 or higher
-- npm v9 or higher
-- PostgreSQL v14 or higher
+- Node.js v18 or higher — https://nodejs.org
+- npm v9 or higher (comes with Node.js)
+- PostgreSQL v14 or higher — https://www.postgresql.org/download
 
 ---
 
-## Step 1 — Install PostgreSQL
+## Local Setup Guide
 
-**macOS (Homebrew):**
+### Step 1 — Install PostgreSQL
+
+**Windows:**
+1. Download the installer from https://www.postgresql.org/download/windows
+2. Run the installer and follow the steps
+3. When prompted, set a password for the `postgres` user — **remember this password**
+4. Keep the default port `5432`
+5. After installation, open **SQL Shell (psql)** from the Start Menu
+
+**macOS:**
 ```bash
 brew install postgresql@15
 brew services start postgresql@15
@@ -111,7 +130,7 @@ echo 'export PATH="/opt/homebrew/opt/postgresql@15/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-**Ubuntu/Debian Linux:**
+**Ubuntu/Debian:**
 ```bash
 sudo apt update
 sudo apt install -y postgresql postgresql-contrib
@@ -119,26 +138,13 @@ sudo systemctl start postgresql
 sudo systemctl enable postgresql
 ```
 
-**Verify PostgreSQL is running:**
-```bash
-# macOS
-brew services list | grep postgresql
-
-# Linux
-sudo systemctl status postgresql
-```
-
 ---
 
-## Step 2 — Create the Database
+### Step 2 — Create the Database
 
-Open the PostgreSQL shell:
+**Windows** — open SQL Shell (psql) from the Start Menu, press Enter to accept all defaults, enter your password, then run:
 
-```bash
-psql -U postgres
-```
-
-Run these commands inside the shell:
+**macOS/Linux** — open a terminal and run `psql -U postgres`, then:
 
 ```sql
 CREATE DATABASE auslander_db;
@@ -147,17 +153,14 @@ CREATE DATABASE auslander_db;
 ```
 
 - `CREATE DATABASE auslander_db;` — creates the database
-- `\l` — lists all databases (confirm `auslander_db` is listed)
+- `\l` — lists all databases (confirm `auslander_db` appears)
 - `\q` — exits the shell
 
 ---
 
-## Step 3 — Install Node.js
+### Step 3 — Install Node.js
 
-**macOS:**
-```bash
-brew install node
-```
+**Windows/macOS:** Download the LTS installer from https://nodejs.org and run it.
 
 **Ubuntu/Linux:**
 ```bash
@@ -165,55 +168,60 @@ curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
-**Verify:**
+Verify installation:
 ```bash
-node -v   # v18.x or v20.x
+node -v
 npm -v
 ```
 
 ---
 
-## Step 4 — Clone and Set Up the Project
+### Step 4 — Clone the Repository
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/kkmanuu/auslander-api.git
 cd auslander-api
 ```
 
-Install dependencies:
+Install all dependencies:
 ```bash
 npm install
 ```
 
 ---
 
-## Step 5 — Configure Environment Variables
+### Step 5 — Configure Environment Variables
 
-Copy the example file and edit it:
+Create a `.env` file by copying the example:
+
 ```bash
+# macOS/Linux
 cp .env.example .env
+
+# Windows (PowerShell)
+copy .env.example .env
 ```
 
-Open `.env` and update the values:
+Open the `.env` file and fill in your values:
 
 ```env
 DB_HOST=localhost
 DB_PORT=5432
 DB_USER=postgres
-DB_PASSWORD=your_postgres_password
+DB_PASSWORD=your_postgres_password_here
 DB_NAME=auslander_db
 
-JWT_SECRET=replace_with_a_long_random_string
+JWT_SECRET=replace_with_a_long_random_secret_string
 JWT_EXPIRES_IN=1d
 
 PORT=3000
 ```
 
-> **Important**: Set `DB_PASSWORD` to whatever password you chose when installing PostgreSQL. If you didn't set one, try leaving it empty.
+> **Note:** `DB_PASSWORD` must match the password you set when installing PostgreSQL.
 
 ---
 
-## Step 6 — Run the Application
+### Step 6 — Run the Application
 
 **Development mode** (auto-reloads on file changes):
 ```bash
@@ -223,169 +231,147 @@ npm run start:dev
 **Production mode:**
 ```bash
 npm run build
-npm run start
+npm run start:prod
 ```
 
-You should see:
+When the server starts successfully you will see:
 ```
 Application running on http://localhost:3000
 ```
 
-TypeORM will automatically create the `tenants`, `users`, and `projects` tables in PostgreSQL on first start.
+TypeORM will automatically create the `tenants`, `users`, and `projects` tables in your PostgreSQL database on the first run.
 
 ---
 
 ## API Endpoints
 
-### Authentication
+### Authentication — Public Routes
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|---------------|
-| POST | `/auth/register` | Create a new user | No |
-| POST | `/auth/login` | Login and receive JWT | No |
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/auth/register` | Create a new user account |
+| POST | `/auth/login` | Login and receive a JWT token |
 
-### Tenants
+### Tenants — Protected Routes
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|---------------|
-| POST | `/tenants` | Create a new tenant | Yes |
-| GET | `/tenants/:id` | Get tenant by ID | Yes |
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/tenants` | Create a new tenant (organization) |
+| GET | `/tenants/:id` | Get a tenant by ID |
 
-### Projects
+### Projects — Protected Routes
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|---------------|
-| POST | `/projects` | Create a project (uses tenant from JWT) | Yes |
-| GET | `/projects` | List all projects for your tenant | Yes |
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/projects` | Create a project under your tenant |
+| GET | `/projects` | List all projects for your tenant |
+
+> All protected routes require the `Authorization: Bearer <token>` header.
+
+---
+
+## Bootstrapping — First Run Order
+
+Because creating a tenant requires a JWT token, and registering a user requires a tenant, follow this one-time bootstrap order:
+
+**1. Insert your first tenant directly via SQL:**
+
+Open SQL Shell (psql), connect to the database, and run:
+```sql
+\c auslander_db
+INSERT INTO tenants (id, name, created_at) VALUES (gen_random_uuid(), 'My Company', NOW());
+SELECT * FROM tenants;
+```
+
+Copy the `id` value from the result — you will need it in the next step.
+
+**2. Register a user** using `POST /auth/register` with that tenant ID.
+
+**3. Login** using `POST /auth/login` to receive your JWT token.
+
+**4. Use the JWT** for all subsequent requests — including creating more tenants.
 
 ---
 
 ## Testing the API
 
-### Using curl
+### Using Postman
 
-#### 1. Create a Tenant
-```bash
-# First, login with any account, or create a tenant without auth if you're bootstrapping.
-# To bootstrap: temporarily test this route.
+1. Download and install Postman from https://www.postman.com/downloads
+2. Create a new collection called **Auslander API**
+3. For protected routes, go to the **Authorization** tab → select **Bearer Token** → paste your token
 
-curl -X POST http://localhost:3000/tenants \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
-  -d '{ "name": "Acme Corp" }'
-```
-
-Response:
+#### Register a User
+- **Method:** POST
+- **URL:** `http://localhost:3000/auth/register`
+- **Body** (raw JSON):
 ```json
 {
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "name": "Acme Corp",
-  "createdAt": "2024-01-15T10:00:00.000Z"
+  "email": "alice@mycompany.com",
+  "password": "secret123",
+  "tenantId": "YOUR_TENANT_ID_FROM_SQL"
 }
 ```
 
-#### 2. Register a User
-```bash
-curl -X POST http://localhost:3000/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "alice@acme.com",
-    "password": "secret123",
-    "tenantId": "550e8400-e29b-41d4-a716-446655440000"
-  }'
-```
-
-Response:
+#### Login
+- **Method:** POST
+- **URL:** `http://localhost:3000/auth/login`
+- **Body** (raw JSON):
 ```json
-{ "message": "User registered successfully" }
+{
+  "email": "alice@mycompany.com",
+  "password": "secret123"
+}
 ```
-
-#### 3. Login
-```bash
-curl -X POST http://localhost:3000/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{
-    "email": "alice@acme.com",
-    "password": "secret123"
-  }'
-```
-
-Response:
+**Response:**
 ```json
 { "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." }
 ```
 
-Copy the `access_token` value for the next requests.
+#### Create a Project
+- **Method:** POST
+- **URL:** `http://localhost:3000/projects`
+- **Authorization:** Bearer Token → paste your access_token
+- **Body** (raw JSON):
+```json
+{ "name": "Website Redesign" }
+```
 
-#### 4. Create a Project
+#### List Projects
+- **Method:** GET
+- **URL:** `http://localhost:3000/projects`
+- **Authorization:** Bearer Token → paste your access_token
+
+#### Get a Tenant
+- **Method:** GET
+- **URL:** `http://localhost:3000/tenants/YOUR_TENANT_ID`
+- **Authorization:** Bearer Token → paste your access_token
+
+---
+
+### Using curl
+
 ```bash
+# Register
+curl -X POST http://localhost:3000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@mycompany.com","password":"secret123","tenantId":"YOUR_TENANT_ID"}'
+
+# Login
+curl -X POST http://localhost:3000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"alice@mycompany.com","password":"secret123"}'
+
+# Create a project
 curl -X POST http://localhost:3000/projects \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  -d '{ "name": "Website Redesign" }'
-```
+  -d '{"name":"Website Redesign"}'
 
-Response:
-```json
-{
-  "id": "7f3e1234-...",
-  "name": "Website Redesign",
-  "tenantId": "550e8400-...",
-  "createdAt": "2024-01-15T10:05:00.000Z"
-}
-```
-
-#### 5. List Projects
-```bash
+# List projects
 curl -X GET http://localhost:3000/projects \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```
-
-Response:
-```json
-[
-  {
-    "id": "7f3e1234-...",
-    "name": "Website Redesign",
-    "tenantId": "550e8400-...",
-    "createdAt": "2024-01-15T10:05:00.000Z"
-  }
-]
-```
-
-#### 6. Get a Tenant
-```bash
-curl -X GET http://localhost:3000/tenants/550e8400-e29b-41d4-a716-446655440000 \
-  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
-```
-
----
-
-### Using Postman
-
-1. Open Postman and create a new collection named **Auslander API**.
-2. For each request, set:
-   - **Method** and **URL** as shown in the table above.
-   - **Headers**: `Content-Type: application/json`
-   - **Body**: raw JSON as shown in the curl examples.
-3. After login, copy the `access_token` value.
-4. For protected routes, go to the **Authorization** tab → select **Bearer Token** → paste the token.
-
----
-
-## Bootstrapping Order
-
-Since creating tenants requires a JWT, follow this order:
-
-1. Temporarily use a database client (like `psql` or TablePlus) to insert a first tenant manually:
-```sql
-INSERT INTO tenants (id, name, created_at)
-VALUES (gen_random_uuid(), 'First Tenant', NOW());
-```
-
-2. Then call `POST /auth/register` with that tenant's ID.
-3. Call `POST /auth/login` to get your JWT.
-4. Use the JWT for all further requests including creating more tenants.
 
 ---
 
@@ -393,8 +379,23 @@ VALUES (gen_random_uuid(), 'First Tenant', NOW());
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `ECONNREFUSED` | PostgreSQL not running | Run `brew services start postgresql@15` or `sudo systemctl start postgresql` |
-| `password authentication failed` | Wrong DB password in `.env` | Update `DB_PASSWORD` in `.env` |
-| `401 Unauthorized` | Missing or expired JWT | Login again and copy the new token |
-| `403 Forbidden` | Accessing another tenant's data | You can only access your own tenant's resources |
-| `409 Conflict` | Duplicate email or tenant name | Use a different email or tenant name |
+| `ECONNREFUSED` | PostgreSQL is not running | **Windows:** Open Services (`services.msc`), find PostgreSQL, click Start. **macOS:** `brew services start postgresql@15`. **Linux:** `sudo systemctl start postgresql` |
+| `password authentication failed` | Wrong DB password in `.env` | Update `DB_PASSWORD` in your `.env` file to match your PostgreSQL password |
+| `database "auslander_db" does not exist` | Database was not created | Open SQL Shell (psql) and run `CREATE DATABASE auslander_db;` |
+| `401 Unauthorized` | Missing or expired JWT token | Login again at `POST /auth/login` and copy the new token |
+| `403 Forbidden` | Trying to access another tenant's data | Each user can only access their own tenant's resources |
+| `409 Conflict` | Duplicate email or tenant name | Use a different email address or tenant name |
+| `nest: command not found` | NestJS CLI not installed | Run `npm install -g @nestjs/cli` |
+
+---
+
+## Author
+
+**Emmanuel Kipngeno**
+- GitHub: [@kkmanuu](https://github.com/kkmanuu)
+- LinkedIn: [Emmanuel Kipngeno](https://www.linkedin.com/in/emmanuel-kipngeno/)
+
+## Licence
+
+This project is [MIT](./LICENSE.md) licensed.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>

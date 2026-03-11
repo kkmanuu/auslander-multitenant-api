@@ -179,8 +179,8 @@ npm -v
 ### Step 4 — Clone the Repository
 
 ```bash
-git clone https://github.com/kkmanuu/auslander-api.git
-cd auslander-api
+git clone git@github.com:kkmanuu/auslander-multitenant-api.git
+cd auslander-multitenant-api
 ```
 
 Install all dependencies:
